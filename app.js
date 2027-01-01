@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.Core, St = self.Store, X = self.Excel;
-  const DEMO = !!self.OBLIK_DEMO;
+  const DEMO = !!self.OBLIK_DEMO, VERSION = '1.2.1';
   const $ = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = (n, d = 0) => new Intl.NumberFormat('uk-UA', { minimumFractionDigits: d, maximumFractionDigits: 2 }).format(n);
@@ -38,7 +38,7 @@
   let S = null;                       // збережений стан
   let ui = { tab: 'home', period: 'month', date: C.today(), month: C.monthOf(C.today()), gran: 'day', metric: 'money', end: C.today(), sel: null };
   let sheet = null;                   // відкрите вікно
-  let installEvt = null, lockInfo = null, locked = false, hiddenAt = 0, busy = false;
+  let waiting = null, installEvt = null, lockInfo = null, locked = false, hiddenAt = 0, busy = false;
 
   /* ---------- Збереження ---------- */
   async function commit(fn, opt = {}) {
@@ -97,7 +97,7 @@
     <div class="pad">${installNote()}<h2>З чого почати</h2><p>Вкажіть свої тарифи на ${esc(MON[mIdx(C.today())])}. Без них заробіток не порахувати.</p>
     <button class="btn main w" data-a="rates" data-v="${C.monthOf(C.today())}">Вказати тарифи</button>
     <button class="btn w" data-a="import">Відновити з файлу Excel</button>
-    ${DEMO ? '<button class="btn w" data-a="sample">Заповнити вигаданим прикладом</button>' : ''}</div>`;
+    ${DEMO ? '<button class="btn w" data-a="sample">Заповнити вигаданим прикладом</button>' : ''}${waiting ? '<button class="btn w" data-a="update">Оновити застосунок</button>' : ''}<p class="mut" style="margin-top:24px">Версія ${VERSION}</p></div>`;
   }
 
   const PER = [['day', 'День'], ['week', 'Тиждень'], ['month', 'Місяць'], ['year', 'Рік'], ['all', 'Усе']];
@@ -245,8 +245,8 @@
     ${go('snaps', 'Автоматичні точки відновлення', 'Повернути дані, якщо щось видалили помилково')}
     <h2>Розрахунок</h2>${go('rateList', 'Тарифи', 'Вироби, ремонти, ставка, вихідні')}${go('goal', 'Ціль на місяць', 'Сума й кількість робочих днів', C.monthOf(C.today()))}
     <h2>Захист</h2>${go('security', 'PIN-код і Face ID', lockInfo ? (lockInfo.cred ? 'PIN і біометрію ввімкнено' : 'PIN увімкнено') : 'Вимкнено')}
-    <h2>Застосунок</h2>${standalone() ? '' : go('install', 'Додати на головний екран', 'Інструкція для iPhone та Android')}${go('help', 'Як користуватися', 'Записи, тарифи, копії')}
-    <button class="go red" data-a="wipe"><span style="color:var(--err)">Стерти всі дані<small>З цього телефона, без можливості повернути</small></span></button></div>`;
+    <h2>Застосунок</h2>${waiting ? go('update', 'Оновити застосунок', 'Є нова версія, записи залишаться') : ''}${standalone() ? '' : go('install', 'Додати на головний екран', 'Інструкція для iPhone та Android')}${go('help', 'Як користуватися', 'Записи, тарифи, копії')}
+    <button class="go red" data-a="wipe"><span style="color:var(--err)">Стерти всі дані<small>З цього телефона, без можливості повернути</small></span></button><p class="mut" style="margin-top:20px">Версія ${VERSION}</p></div>`;
   }
 
   /* ---------- Вікна ---------- */
@@ -471,9 +471,15 @@
     if (await commit(s => { s.settings.lastBackup = C.today(); s.settings.changes = 0; }, { quiet: true })) { render(); toast('Копію зроблено'); }
   }
   function doImport() {
-    const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    i.onchange = async () => {
+    /* Поле стоїть у сторінці постійно: тимчасове iOS може прибрати раніше, ніж поверне файл.
+       Фільтра за типом немає: на частині телефонів він робить .xlsx недоступним для вибору. */
+    const i = $('file'); i.value = '';
+    i.onchange = () => take(i).catch(fail);
+    i.click();
+  }
+  async function take(i) {
       const f = i.files[0]; if (!f) return;
+      toast('Читаю файл…');
       let r; try { if (f.size > 15e6) throw new Error('Файл завеликий'); r = X.importState(new Uint8Array(await f.arrayBuffer())); } catch (e) { return ask('Файл не підходить', String(e.message || e), [['Зрозуміло', 1, 'main']]); }
       if (r.errors.length) return ask('У файлі є помилки', `Нічого не змінено. Виправте й спробуйте ще раз:\n\n${r.errors.slice(0, 8).join('\n')}${r.errors.length > 8 ? `\nі ще ${r.errors.length - 8}` : ''}`, [['Зрозуміло', 1, 'main']]);
       const n = r.state, ds = Object.keys(n.days).sort(), a = C.sum(n, null, null), mine = Object.keys(S.days), same = ds.filter(d => S.days[d]).length;
@@ -487,8 +493,6 @@
         s.rates = [...kept, ...n.rates]; Object.assign(s.days, n.days); Object.assign(s.goals, n.goals);
       }, { snap: true });
       if (ok) { if (ds.length) { ui.date = ds[ds.length - 1]; ui.month = C.monthOf(ui.date); } ui.tab = 'home'; ui.period = 'month'; closeSheet(true); render(); scrollTo(0, 0); toast('Дані завантажено'); persist(); }
-    };
-    i.click();
   }
   async function openSnaps() {
     const l = await St.snaps();
@@ -578,7 +582,7 @@
     period: e => { ui.period = e.dataset.v; render(); }, shift: e => { ui.date = move(ui.period, ui.date, Number(e.dataset.v)); render(); }, month: e => { ui.month = C.addMonths(ui.month, Number(e.dataset.v)); render(); },
     gran: e => { ui.gran = e.dataset.v; ui.sel = null; ui.end = C.today(); render(); }, metric: e => { ui.metric = e.dataset.v; render(); }, bar: e => { ui.sel = Number(e.dataset.v); drawChart(); },
     window: e => { const n = Number(e.dataset.v) * GR[ui.gran][1]; let d = ui.gran === 'day' ? C.addDays(ui.end, n) : ui.gran === 'week' ? C.addDays(ui.end, 7 * n) : C.addMonths(C.monthOf(ui.end), n) + '-01'; if (d > C.today()) d = C.today(); ui.end = d; ui.sel = null; render(); },
-    close: () => closeSheet(), rates: e => openRates(e.dataset.v), rateList, goal: e => openGoal(e.dataset.v), export: doExport, import: doImport, snaps: openSnaps, security, install, help, remind, wipe, sample
+    close: () => closeSheet(), rates: e => openRates(e.dataset.v), rateList, goal: e => openGoal(e.dataset.v), export: doExport, import: doImport, snaps: openSnaps, security, install, help, remind, wipe, sample, update: () => waiting && waiting.postMessage('update')
   };
   document.addEventListener('click', e => { if (e.target.type === 'date' && e.target.showPicker) try { e.target.showPicker(); } catch (x) { /* відкриє сам телефон */ } });
   document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || locked) return; const f = (sheet && sheet.acts && $('sheet').contains(b) && sheet.acts[b.dataset.a]) || A[b.dataset.a]; if (f) Promise.resolve(f(b)).catch(fail); });
@@ -595,6 +599,7 @@
   });
   let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (ui.tab === 'stats' && S) drawChart(); }, 120); });
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+  addEventListener('unhandledrejection', e => fail(e.reason));
   const fail = e => { console.error(e); ask('Щось пішло не так', 'Дію не виконано, збережені записи на місці. Закрийте застосунок і відкрийте знову.', [['Зрозуміло', 1, 'main']]); };
   /* Кнопка «Назад» на Android закриває вікно, а не застосунок */
   try { history.pushState({ o: 1 }, ''); addEventListener('popstate', () => { if (askDone || sheet) { history.pushState({ o: 1 }, ''); if (askDone) askDone(null); else closeSheet(); } else if (ui.tab !== 'home' && S && S.rates.length) { history.pushState({ o: 1 }, ''); ui.tab = 'home'; render(); } else history.back(); }); } catch (e) { /* не підтримується */ }
@@ -612,8 +617,8 @@
       let fresh = !navigator.serviceWorker.controller;
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (fresh) { fresh = false; return; } location.reload(); });
       const reg = await navigator.serviceWorker.register('sw.js').catch(() => null);
-      const offer = w => { if (w && navigator.serviceWorker.controller) toast('Є нова версія застосунку', 'Оновити', () => w.postMessage('update')); };
-      if (reg) { offer(reg.waiting); reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); }); }
+      const offer = w => { if (!w || !navigator.serviceWorker.controller) return; waiting = w; if (S && !locked && !sheet) render(); toast('Є нова версія застосунку', 'Оновити', () => w.postMessage('update')); };
+      if (reg) { document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }); offer(reg.waiting); reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); }); }
     }
   }
   boot().catch(e => { console.error(e); $('app').innerHTML = `<div class="empty"><h3>Не вдалося відкрити сховище</h3><p>Вийдіть із приватного режиму браузера або звільніть місце на телефоні й відкрийте знову. Дані не стерто.</p></div>`; });

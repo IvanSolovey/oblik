@@ -206,3 +206,4 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke
 @keyframes up{from{transform:translateY(28px);opacity:0}}
 @media(max-width:350px){.seg button{font-size:14px;padding:0 2px}.cal button em{font-size:13px;letter-spacing:-.04em}.g3{gap:0 6px}.f input{padding:10px 8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.file{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
