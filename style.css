@@ -209,3 +209,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .file{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
 .demo.live{position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:center;gap:14px;font-weight:550;text-align:left;border-bottom:1px solid #0002}
 .demo.live button{min-height:36px;padding:0 14px;border-radius:10px;background:var(--onsun);color:#fff;font-weight:650;flex:none}
+/* Свайпи */
+html,body{touch-action:pan-y pinch-zoom}html{overscroll-behavior-x:none}
+.inl{animation:inl .22s cubic-bezier(.2,.8,.2,1)}.inr{animation:inr .22s cubic-bezier(.2,.8,.2,1)}
+@keyframes inl{from{transform:translateX(-56px);opacity:.3}}@keyframes inr{from{transform:translateX(56px);opacity:.3}}

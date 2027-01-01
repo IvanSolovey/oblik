@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.Core, St = self.Store, X = self.Excel;
-  const DEMO = !!self.OBLIK_DEMO, VERSION = '1.3.0';
+  const DEMO = !!self.OBLIK_DEMO, VERSION = '1.4.0';
   const $ = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = (n, d = 0) => new Intl.NumberFormat('uk-UA', { minimumFractionDigits: d, maximumFractionDigits: 2 }).format(n);
@@ -37,7 +37,8 @@
 
   let S = null;                       // збережений стан
   let ui = { tab: 'home', period: 'month', date: C.today(), month: C.monthOf(C.today()), gran: 'day', metric: 'money', end: C.today(), sel: null };
-  let sheet = null;                   // відкрите вікно
+  let sheet = null, under = [];       // відкрите вікно та вікна під ним
+  let tabs = ['home'];                // пройдені розділи, щоб «назад» повертало на попередній
   let real = null, waiting = null, installEvt = null, lockInfo = null, locked = false, hiddenAt = 0, busy = false;
 
   /* ---------- Збереження ---------- */
@@ -51,7 +52,7 @@
       if (!real) await St.save(n, prev, opt.snap);
       S = n; return true;
     } catch (e) {
-      if (e.code === 'conflict') { S = await St.get('state') || C.empty(); closeSheet(true); render(); toast('Дані змінено в іншому вікні. Показую свіжі, повторіть дію.'); }
+      if (e.code === 'conflict') { S = await St.get('state') || C.empty(); dropSheets(); render(); toast('Дані змінено в іншому вікні. Показую свіжі, повторіть дію.'); }
       else ask('Не вдалося зберегти', e.name === 'QuotaExceededError' ? 'На телефоні закінчилося місце. Звільніть памʼять і спробуйте ще раз.' : 'Телефон не записав дані. Введене лишилося на екрані, спробуйте ще раз.', [['Зрозуміло', 1, 'main']]);
       return false;
     } finally { busy = false; }
@@ -81,6 +82,7 @@
   /* ---------- Екрани ---------- */
   const TABS = [['home', 'Підсумок', 'home'], ['days', 'Записи', 'list'], null, ['stats', 'Історія', 'chart'], ['more', 'Ще', 'more']];
   function render() {
+    syncNav();
     if (!S.rates.length) { $('tabs').hidden = true; $('app').innerHTML = welcome(); return; }
     $('tabs').hidden = false;
     $('tabs').innerHTML = TABS.map(t => t ? `<button data-a="tab" data-v="${t[0]}"${ui.tab === t[0] ? ' aria-current="page"' : ''}>${ic(t[2])}${t[1]}</button>` : S.days[C.today()] && S.days[C.today()].open ? `<button class="add" data-a="add" aria-label="Завершити день">${ic('check')}</button>` : `<button class="add" data-a="add" aria-label="Додати запис">${ic('plus')}</button>`).join('');
@@ -251,7 +253,7 @@
 
   /* ---------- Вікна ---------- */
   let lastFocus = null;
-  function openSheet(o) { $('toast').innerHTML = ''; if (!sheet) lastFocus = document.activeElement; sheet = o; $('sheet').hidden = false; drawSheet(); document.body.style.overflow = 'hidden'; $('sheet').classList.remove('in'); void $('sheet').offsetWidth; $('sheet').classList.add('in'); const f = o.focus && $(o.focus()); (f || $('sheet').querySelector('h1')).focus({ preventScroll: true }); }
+  function openSheet(o) { $('toast').innerHTML = ''; if (!sheet) lastFocus = document.activeElement; else under.push(sheet); sheet = o; $('sheet').style.transform = ''; $('sheet').hidden = false; drawSheet(); document.body.style.overflow = 'hidden'; $('sheet').classList.remove('in'); void $('sheet').offsetWidth; $('sheet').classList.add('in'); const f = o.focus && $(o.focus()); (f || $('sheet').querySelector('h1')).focus({ preventScroll: true }); syncNav(); }
   function drawSheet() {
     const keep = $('sheet').querySelector('.sb'), y = keep ? keep.scrollTop : 0;
     $('sheet').innerHTML = `<div class="sh"><h1 tabindex="-1" id="shT">${sheet.over ? `<small>${sheet.over()}</small>` : ''}${esc(sheet.title())}${sheet.date ? `${ic('cal')}<input type="date" data-f="date" id="f-date" value="${sheet.date()}" min="2000-01-01" max="2099-12-31" aria-label="Змінити дату">` : ''}</h1><button data-a="close" aria-label="Закрити">${ic('close')}</button></div><div class="sb">${sheet.body()}</div>${sheet.foot ? `<div class="sf">${sheet.foot()}</div>` : ''}`;
@@ -261,10 +263,16 @@
   }
   async function closeSheet(force) {
     if (!sheet) return;
-    if (!force && sheet.dirty && sheet.dirty() && !await ask('Закрити без збереження?', 'Внесені зміни зникнуть.', [['Продовжити редагування', 0, 'main'], ['Закрити', 1, 'red']])) return;
-    draft(null); sheet = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; document.body.style.overflow = '';
+    const it = sheet;
+    if (!force && it.dirty && it.dirty() && !await ask('Закрити без збереження?', 'Внесені зміни зникнуть.', [['Продовжити редагування', 0, 'main'], ['Закрити', 1, 'red']])) return syncNav();
+    if (sheet !== it) return;
+    if (it.date) draft(null);
+    if (under.length) { sheet = under.pop(); $('sheet').style.transform = ''; drawSheet(); $('sheet').querySelector('h1').focus({ preventScroll: true }); return syncNav(); }
+    dropSheets();
     if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true });
+    syncNav();
   }
+  function dropSheets() { sheet = null; under = []; $('sheet').hidden = true; $('sheet').innerHTML = ''; $('sheet').style.transform = ''; document.body.style.overflow = ''; }
   const draft = v => { if (real) return; try { v ? localStorage.setItem('oblik-draft', JSON.stringify(v)) : localStorage.removeItem('oblik-draft'); } catch (e) { /* сховище недоступне */ } };
   const field = (label, key, v, o = {}) => `<label class="f${o.opt ? ' opt' : ''}">${label}<input data-f="${key}" id="f-${key}" value="${esc(o.raw ? v ?? '' : val(v))}" type="${o.type || 'text'}" ${o.type ? '' : `inputmode="${o.mode || 'numeric'}"`} autocomplete="off" placeholder="${esc(o.ph || ' ')}" ${o.extra || ''}>${o.hint ? `<em>${o.hint}</em>` : ''}</label>`;
 
@@ -356,7 +364,7 @@
         addRow: () => { const l = D.rows[D.rows.length - 1], r = newRow(); if (l) r.kind = l.kind; D.rows.push(r); drawSheet(); $(`f-series.${D.rows.length - 1}`).focus(); },
         delRow: e => { D.rows.splice(e.dataset.i, 1); open.clear(); drawSheet(); }, moreRow: e => { open.add(Number(e.dataset.i)); drawSheet(); $(`f-adj.${e.dataset.i}`).focus(); },
         rep: e => { D.repairs = Math.max(0, (Number(D.repairs) || 0) + Number(e.dataset.v)) || null; $('f-repairs').value = val(D.repairs); live(); },
-        dayGo: e => openDay(e.dataset.v), dayRates: () => { const keep = clone(D); openRates(C.monthOf(D.date), null, () => openDay(keep.date, { ...keep, rows: keep.rows.map(r => ({ ...r, kind: r.kind || C.rateFor(S, keep.date).kinds[0].name })) })); },
+        dayGo: e => { draft(null); sheet = null; openDay(e.dataset.v); }, dayRates: () => openRates(C.monthOf(D.date), null, () => { const k = C.rateFor(S, D.date).kinds[0].name; D.rows.forEach(r => { if (!r.kind) r.kind = k; }); drawSheet(); const f = D.begin && $('f-series.0'); if (f) f.focus({ preventScroll: true }); }),
         saveDay: async () => {
           tried = true; const errs = live();
           if (!C.validDate(D.date) || (D.date !== D.orig && S.days[D.date])) return;
@@ -559,7 +567,7 @@
     if (installEvt) { installEvt.prompt(); installEvt = null; return; }
     info('Додати на головний екран', `<h2 style="margin-top:0">iPhone</h2><ol class="steps"><li>Відкрийте це посилання в Safari.</li><li>Натисніть «Поділитися» (квадрат зі стрілкою вгору).</li><li>Оберіть «На початковий екран» і «Додати».</li><li>Далі заходьте лише через нову іконку.</li></ol><h2>Android</h2><ol class="steps"><li>Відкрийте це посилання в Chrome.</li><li>Меню з трьома крапками, «Встановити застосунок» або «Додати на головний екран».</li></ol><div class="note"><h3>Дані в кожного свої</h3><p>Посиланням можна ділитися. Записи й тарифи з ним не передаються.</p></div>`);
   }
-  const help = () => info('Як користуватися', `<ol class="steps"><li><b>Вранці.</b> Жовта кнопка «+», серія й номер, з якого починаєте, «Почати день».</li><li><b>Увечері.</b> «Завершити день» на екрані «Підсумок»: останній номер включно, ремонти, виробіток чи ставка. 150 і 189 це 40 шт.</li><li><b>Змінилася серія.</b> Закрийте перший діапазон номером «До», додайте новий і натисніть «Зберегти, день ще триває».</li><li><b>Забули вранці.</b> Оберіть «Увесь день» і внесіть усе одразу.</li><li><b>Один виріб.</b> Впишіть «Від» і натисніть «Один виріб».</li><li><b>Брак або пропуски.</b> «± шт», наприклад -2.</li><li><b>Кілька серій за день.</b> «Додати діапазон».</li><li><b>Ставка.</b> Фіксована сума за день. Вироби вносити не обовʼязково, ремонти окремо не оплачуються.</li><li><b>Новий місяць.</b> Застосунок попросить тарифи. Якщо не змінилися, натисніть «Залишити як були».</li><li><b>Копія.</b> Раз на тиждень зберігайте файл Excel у «Файли» або хмару. З нього відновлюється все.</li><li><b>Спробувати без ризику.</b> «Ще», «Демо»: вигадані дані, на яких можна натискати все. Ваші записи не зміняться.</li><li><b>Новий телефон.</b> Збережіть копію на старому, установіть застосунок на новому, «Завантажити з Excel».</li></ol>`);
+  const help = () => info('Як користуватися', `<ol class="steps"><li><b>Вранці.</b> Жовта кнопка «+», серія й номер, з якого починаєте, «Почати день».</li><li><b>Увечері.</b> «Завершити день» на екрані «Підсумок»: останній номер включно, ремонти, виробіток чи ставка. 150 і 189 це 40 шт.</li><li><b>Змінилася серія.</b> Закрийте перший діапазон номером «До», додайте новий і натисніть «Зберегти, день ще триває».</li><li><b>Забули вранці.</b> Оберіть «Увесь день» і внесіть усе одразу.</li><li><b>Один виріб.</b> Впишіть «Від» і натисніть «Один виріб».</li><li><b>Брак або пропуски.</b> «± шт», наприклад -2.</li><li><b>Кілька серій за день.</b> «Додати діапазон».</li><li><b>Ставка.</b> Фіксована сума за день. Вироби вносити не обовʼязково, ремонти окремо не оплачуються.</li><li><b>Новий місяць.</b> Застосунок попросить тарифи. Якщо не змінилися, натисніть «Залишити як були».</li><li><b>Свайпи.</b> Від лівого краю праворуч: назад. У вікні: праворуч або вниз за заголовок, щоб закрити. По календарю, графіку чи верхньому полю: інший місяць або період. По решті екрана: сусідній розділ.</li><li><b>Копія.</b> Раз на тиждень зберігайте файл Excel у «Файли» або хмару. З нього відновлюється все.</li><li><b>Спробувати без ризику.</b> «Ще», «Демо»: вигадані дані, на яких можна натискати все. Ваші записи не зміняться.</li><li><b>Новий телефон.</b> Збережіть копію на старому, установіть застосунок на новому, «Завантажити з Excel».</li></ol>`);
 
   async function remind() { const v = await ask('Нагадувати про копію', 'Нагадування зʼявляється на екрані «Підсумок», коли є нові записи.', [['Щодня', 1], ['Раз на 7 днів', 7, 'main'], ['Раз на 30 днів', 30], ['Не нагадувати', 0], ['Скасувати', null]]); if (v !== null && await commit(s => { s.settings.remind = v; }, { quiet: true })) render(); }
   async function wipe() {
@@ -592,7 +600,7 @@
   }
   function demoOff() {
     if (!real) return;
-    S = real; real = null; sheet = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; document.body.style.overflow = '';
+    S = real; real = null; dropSheets();
     ui = { ...ui, tab: 'home', period: 'month', date: C.today(), month: C.monthOf(C.today()), end: C.today(), sel: null };
     demoBar(); render(); scrollTo(0, 0); toast('Демо закрито');
   }
@@ -606,7 +614,7 @@
 
   /* ---------- Дії ---------- */
   const A = {
-    tab: e => { ui.tab = e.dataset.v; ui.sel = null; render(); scrollTo(0, 0); }, add: () => openDay(C.today()), open: e => openDay(e.dataset.v),
+    tab: e => setTab(e.dataset.v), add: () => openDay(C.today()), open: e => openDay(e.dataset.v),
     period: e => { ui.period = e.dataset.v; render(); }, shift: e => { ui.date = move(ui.period, ui.date, Number(e.dataset.v)); render(); }, month: e => { ui.month = C.addMonths(ui.month, Number(e.dataset.v)); render(); },
     gran: e => { ui.gran = e.dataset.v; ui.sel = null; ui.end = C.today(); render(); }, metric: e => { ui.metric = e.dataset.v; render(); }, bar: e => { ui.sel = Number(e.dataset.v); drawChart(); },
     window: e => { const n = Number(e.dataset.v) * GR[ui.gran][1]; let d = ui.gran === 'day' ? C.addDays(ui.end, n) : ui.gran === 'week' ? C.addDays(ui.end, 7 * n) : C.addMonths(C.monthOf(ui.end), n) + '-01'; if (d > C.today()) d = C.today(); ui.end = d; ui.sel = null; render(); },
@@ -629,8 +637,97 @@
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
   addEventListener('unhandledrejection', e => fail(e.reason));
   const fail = e => { console.error(e); ask('Щось пішло не так', 'Дію не виконано, збережені записи на місці. Закрийте застосунок і відкрийте знову.', [['Зрозуміло', 1, 'main']]); };
-  /* Кнопка «Назад» на Android закриває вікно, а не застосунок */
-  try { history.pushState({ o: 1 }, ''); addEventListener('popstate', () => { if (askDone || sheet) { history.pushState({ o: 1 }, ''); if (askDone) askDone(null); else closeSheet(); } else if (ui.tab !== 'home' && S && S.rates.length) { history.pushState({ o: 1 }, ''); ui.tab = 'home'; render(); } else history.back(); }); } catch (e) { /* не підтримується */ }
+  /* ---------- Навігація «назад» ----------
+     Кожен розділ і кожне вікно мають свій запис в історії браузера, тому системний жест
+     і кнопка «Назад» повертають на крок, а не закривають застосунок. */
+  let going = null, lastSwipe = 0;
+  const depth = () => (history.state && history.state.n) || 0;
+  const level = () => tabs.length - 1 + (sheet ? under.length + 1 : 0);
+  function syncNav() {
+    if (tabs[tabs.length - 1] !== ui.tab) tabs = ui.tab === 'home' ? ['home'] : ['home', ui.tab];
+    if (going !== null) return;
+    const want = level();
+    try {
+      let have = depth();
+      while (have < want) history.pushState({ n: ++have }, '');
+      if (have > want) { going = want; history.go(want - have); setTimeout(() => { if (going !== null) { going = null; syncNav(); } }, 600); }
+    } catch (e) { going = null; }
+  }
+  function setTab(v, side) {
+    const i = tabs.indexOf(v);
+    tabs = i >= 0 ? tabs.slice(0, i + 1) : [...tabs, v];
+    ui.tab = v; ui.sel = null; render(); scrollTo(0, 0);
+    if (side) slide($('app'), side);
+  }
+  function back() {
+    if (askDone) askDone(null);
+    else if (sheet) closeSheet();
+    else if (tabs.length > 1 && S && S.rates.length) setTab(tabs[tabs.length - 2], 'l');
+  }
+  try {
+    history.replaceState({ n: 0 }, '');
+    addEventListener('popstate', () => {
+      const n = depth();
+      if (going !== null) { if (n === going) { going = null; syncNav(); } return; }
+      if (locked || Date.now() - lastSwipe < 400) return syncNav();
+      if (n < level()) back();
+      if (!sheet) syncNav();
+    });
+  } catch (e) { /* історія недоступна: працюють кнопки та свайпи */ }
+
+  /* ---------- Свайпи ---------- */
+  function slide(el, side) {
+    if (!el) return;
+    el.classList.remove('inl', 'inr'); void el.offsetWidth; el.classList.add(side === 'l' ? 'inl' : 'inr');
+    el.addEventListener('animationend', () => el.classList.remove('inl', 'inr'), { once: true });
+  }
+  const ORDER = ['home', 'days', 'stats', 'more'];
+  /* dir: 1 = палець праворуч, -1 = ліворуч */
+  function swipeAction(g, dir) {
+    if (sheet) return dir > 0 ? { el: $('sheet'), full: 1, run: () => closeSheet() } : null;
+    if (!S || !S.rates.length) return null;
+    if (g.edge && dir > 0) return tabs.length > 1 ? { el: $('app'), run: back } : null;
+    const step = -dir, pad = $('app').querySelector('.pad');
+    if (g.zone && ui.tab === 'home' && ui.period !== 'all') return { el: pad, run: () => turn('shift', step) };
+    if (g.zone && ui.tab === 'days') return { el: pad, run: () => turn('month', step) };
+    if (g.zone && ui.tab === 'stats') return step > 0 && ui.end >= C.today() ? null : { el: pad, run: () => turn('window', step) };
+    const to = ORDER[ORDER.indexOf(ui.tab) + step];
+    return to ? { el: $('app'), run: () => setTab(to, dir > 0 ? 'l' : 'r') } : null;
+  }
+  const turn = (a, step) => { A[a]({ dataset: { v: step } }); slide($('app').querySelector('.pad'), step > 0 ? 'r' : 'l'); };
+  let G = null;
+  const calm = el => { el.style.transition = 'transform .18s ease-out'; el.style.transform = ''; setTimeout(() => { el.style.transition = ''; }, 200); };
+  const drop = () => { if (G && G.act) calm(G.act.el); G = null; };
+  document.addEventListener('touchstart', e => {
+    if (G) drop();
+    if (e.touches.length > 1 || locked || askDone || !$('lock').hidden) return;
+    const t = e.touches[0], x = e.target;
+    if (x === document.activeElement && /^(INPUT|TEXTAREA)$/.test(x.tagName)) return; // виділення тексту
+    G = { x: t.clientX, y: t.clientY, dx: 0, dy: 0, at: Date.now(), edge: t.clientX < 30, zone: !!x.closest('.top,.cal,#chart'), head: !!x.closest('.sh'), act: null, mode: '' };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!G) return;
+    if (e.touches.length > 1) return drop();
+    const t = e.touches[0]; G.dx = t.clientX - G.x; G.dy = t.clientY - G.y;
+    if (!G.mode) {
+      if (Math.abs(G.dx) < 10 && Math.abs(G.dy) < 10) return;
+      if (Math.abs(G.dx) > Math.abs(G.dy) * 1.4) { G.mode = 'x'; G.dir = Math.sign(G.dx); G.act = swipeAction(G, G.dir); }
+      else if (sheet && G.head && G.dy > 0) { G.mode = 'y'; G.act = { el: $('sheet'), full: 1, run: () => closeSheet() }; }
+      if (!G.act) { G = null; return; }
+      G.act.el.classList.remove('in', 'inl', 'inr');
+    }
+    if (e.cancelable) e.preventDefault();
+    const d = G.mode === 'y' ? Math.max(0, G.dy) : G.dir * Math.max(0, G.dx * G.dir);
+    G.act.el.style.transform = G.mode === 'y' ? `translateY(${d}px)` : `translateX(${G.act.full ? d : d * .4}px)`;
+  }, { passive: false });
+  document.addEventListener('touchend', () => {
+    const g = G; if (!g) return; G = null;
+    if (!g.act) return;
+    const d = g.mode === 'y' ? g.dy : g.dx * g.dir, fast = d / Math.max(1, Date.now() - g.at) > .45;
+    if (d > (g.act.full ? innerWidth * .33 : 70) || (fast && d > 30)) { lastSwipe = Date.now(); g.act.el.style.transform = ''; g.act.run(); }
+    else calm(g.act.el);
+  });
+  document.addEventListener('touchcancel', drop); // жест перехопила система
 
   async function start() {
     S = await St.get('state') || C.empty();
