@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.Core, St = self.Store, X = self.Excel;
-  const DEMO = !!self.OBLIK_DEMO, VERSION = '1.2.1';
+  const DEMO = !!self.OBLIK_DEMO, VERSION = '1.3.0';
   const $ = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = (n, d = 0) => new Intl.NumberFormat('uk-UA', { minimumFractionDigits: d, maximumFractionDigits: 2 }).format(n);
@@ -38,7 +38,7 @@
   let S = null;                       // збережений стан
   let ui = { tab: 'home', period: 'month', date: C.today(), month: C.monthOf(C.today()), gran: 'day', metric: 'money', end: C.today(), sel: null };
   let sheet = null;                   // відкрите вікно
-  let waiting = null, installEvt = null, lockInfo = null, locked = false, hiddenAt = 0, busy = false;
+  let real = null, waiting = null, installEvt = null, lockInfo = null, locked = false, hiddenAt = 0, busy = false;
 
   /* ---------- Збереження ---------- */
   async function commit(fn, opt = {}) {
@@ -48,7 +48,7 @@
     try {
       fn(n); n.rev = prev + 1;
       if (!opt.quiet) n.settings.changes = (n.settings.changes || 0) + 1;
-      await St.save(n, prev, opt.snap);
+      if (!real) await St.save(n, prev, opt.snap);
       S = n; return true;
     } catch (e) {
       if (e.code === 'conflict') { S = await St.get('state') || C.empty(); closeSheet(true); render(); toast('Дані змінено в іншому вікні. Показую свіжі, повторіть дію.'); }
@@ -89,7 +89,7 @@
   }
 
   function installNote(first) {
-    if (standalone() || DEMO) return '';
+    if (standalone() || DEMO || real) return '';
     return `<div class="note"><h3>Спершу додайте на головний екран</h3><p>${iOS ? 'На iPhone застосунок з головного екрана має власне сховище. Записи, зроблені тут, у браузері, туди не перейдуть.' : 'Так дані зберігатимуться надійніше, а застосунок відкриватиметься без інтернету.'}</p><div class="row"><button class="btn" data-a="install">Як це зробити</button></div></div>`;
   }
   function welcome() {
@@ -97,7 +97,7 @@
     <div class="pad">${installNote()}<h2>З чого почати</h2><p>Вкажіть свої тарифи на ${esc(MON[mIdx(C.today())])}. Без них заробіток не порахувати.</p>
     <button class="btn main w" data-a="rates" data-v="${C.monthOf(C.today())}">Вказати тарифи</button>
     <button class="btn w" data-a="import">Відновити з файлу Excel</button>
-    ${DEMO ? '<button class="btn w" data-a="sample">Заповнити вигаданим прикладом</button>' : ''}${waiting ? '<button class="btn w" data-a="update">Оновити застосунок</button>' : ''}<p class="mut" style="margin-top:24px">Версія ${VERSION}</p></div>`;
+    ${DEMO ? '<button class="btn w" data-a="sample">Заповнити вигаданим прикладом</button>' : '<button class="btn w" data-a="demoOn">Подивитися демо</button>'}${waiting ? '<button class="btn w" data-a="update">Оновити застосунок</button>' : ''}<p class="mut" style="margin-top:24px">Версія ${VERSION}</p></div>`;
   }
 
   const PER = [['day', 'День'], ['week', 'Тиждень'], ['month', 'Місяць'], ['year', 'Рік'], ['all', 'Усе']];
@@ -112,7 +112,7 @@
 
   function backupDue() {
     const s = S.settings, n = Object.keys(S.days).length;
-    if (!s.remind || !s.changes || !n || DEMO) return null;
+    if (!s.remind || !s.changes || !n || DEMO || real) return null;
     if (!s.lastBackup) return n >= 2 ? 'Копії ще немає' : null;
     const ago = Math.round((C.toUTC(C.today()) - C.toUTC(s.lastBackup)) / 864e5);
     return ago >= s.remind ? `Остання копія: ${dName(s.lastBackup)}` : null;
@@ -245,7 +245,7 @@
     ${go('snaps', 'Автоматичні точки відновлення', 'Повернути дані, якщо щось видалили помилково')}
     <h2>Розрахунок</h2>${go('rateList', 'Тарифи', 'Вироби, ремонти, ставка, вихідні')}${go('goal', 'Ціль на місяць', 'Сума й кількість робочих днів', C.monthOf(C.today()))}
     <h2>Захист</h2>${go('security', 'PIN-код і Face ID', lockInfo ? (lockInfo.cred ? 'PIN і біометрію ввімкнено' : 'PIN увімкнено') : 'Вимкнено')}
-    <h2>Застосунок</h2>${waiting ? go('update', 'Оновити застосунок', 'Є нова версія, записи залишаться') : ''}${standalone() ? '' : go('install', 'Додати на головний екран', 'Інструкція для iPhone та Android')}${go('help', 'Як користуватися', 'Записи, тарифи, копії')}
+    <h2>Застосунок</h2>${waiting ? go('update', 'Оновити застосунок', 'Є нова версія, записи залишаться') : ''}${standalone() ? '' : go('install', 'Додати на головний екран', 'Інструкція для iPhone та Android')}${go('help', 'Як користуватися', 'Записи, тарифи, копії')}${DEMO ? '' : real ? go('demoOff', 'Вийти з демо', 'Повернутися до своїх записів') : go('demoOn', 'Демо', 'Вигадані дані, ваші записи не зміняться')}
     <button class="go red" data-a="wipe"><span style="color:var(--err)">Стерти всі дані<small>З цього телефона, без можливості повернути</small></span></button><p class="mut" style="margin-top:20px">Версія ${VERSION}</p></div>`;
   }
 
@@ -265,7 +265,7 @@
     draft(null); sheet = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; document.body.style.overflow = '';
     if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true });
   }
-  const draft = v => { try { v ? localStorage.setItem('oblik-draft', JSON.stringify(v)) : localStorage.removeItem('oblik-draft'); } catch (e) { /* сховище недоступне */ } };
+  const draft = v => { if (real) return; try { v ? localStorage.setItem('oblik-draft', JSON.stringify(v)) : localStorage.removeItem('oblik-draft'); } catch (e) { /* сховище недоступне */ } };
   const field = (label, key, v, o = {}) => `<label class="f${o.opt ? ' opt' : ''}">${label}<input data-f="${key}" id="f-${key}" value="${esc(o.raw ? v ?? '' : val(v))}" type="${o.type || 'text'}" ${o.type ? '' : `inputmode="${o.mode || 'numeric'}"`} autocomplete="off" placeholder="${esc(o.ph || ' ')}" ${o.extra || ''}>${o.hint ? `<em>${o.hint}</em>` : ''}</label>`;
 
   /* ---------- День ---------- */
@@ -559,22 +559,50 @@
     if (installEvt) { installEvt.prompt(); installEvt = null; return; }
     info('Додати на головний екран', `<h2 style="margin-top:0">iPhone</h2><ol class="steps"><li>Відкрийте це посилання в Safari.</li><li>Натисніть «Поділитися» (квадрат зі стрілкою вгору).</li><li>Оберіть «На початковий екран» і «Додати».</li><li>Далі заходьте лише через нову іконку.</li></ol><h2>Android</h2><ol class="steps"><li>Відкрийте це посилання в Chrome.</li><li>Меню з трьома крапками, «Встановити застосунок» або «Додати на головний екран».</li></ol><div class="note"><h3>Дані в кожного свої</h3><p>Посиланням можна ділитися. Записи й тарифи з ним не передаються.</p></div>`);
   }
-  const help = () => info('Як користуватися', `<ol class="steps"><li><b>Вранці.</b> Жовта кнопка «+», серія й номер, з якого починаєте, «Почати день».</li><li><b>Увечері.</b> «Завершити день» на екрані «Підсумок»: останній номер включно, ремонти, виробіток чи ставка. 150 і 189 це 40 шт.</li><li><b>Змінилася серія.</b> Закрийте перший діапазон номером «До», додайте новий і натисніть «Зберегти, день ще триває».</li><li><b>Забули вранці.</b> Оберіть «Увесь день» і внесіть усе одразу.</li><li><b>Один виріб.</b> Впишіть «Від» і натисніть «Один виріб».</li><li><b>Брак або пропуски.</b> «± шт», наприклад -2.</li><li><b>Кілька серій за день.</b> «Додати діапазон».</li><li><b>Ставка.</b> Фіксована сума за день. Вироби вносити не обовʼязково, ремонти окремо не оплачуються.</li><li><b>Новий місяць.</b> Застосунок попросить тарифи. Якщо не змінилися, натисніть «Залишити як були».</li><li><b>Копія.</b> Раз на тиждень зберігайте файл Excel у «Файли» або хмару. З нього відновлюється все.</li><li><b>Новий телефон.</b> Збережіть копію на старому, установіть застосунок на новому, «Завантажити з Excel».</li></ol>`);
+  const help = () => info('Як користуватися', `<ol class="steps"><li><b>Вранці.</b> Жовта кнопка «+», серія й номер, з якого починаєте, «Почати день».</li><li><b>Увечері.</b> «Завершити день» на екрані «Підсумок»: останній номер включно, ремонти, виробіток чи ставка. 150 і 189 це 40 шт.</li><li><b>Змінилася серія.</b> Закрийте перший діапазон номером «До», додайте новий і натисніть «Зберегти, день ще триває».</li><li><b>Забули вранці.</b> Оберіть «Увесь день» і внесіть усе одразу.</li><li><b>Один виріб.</b> Впишіть «Від» і натисніть «Один виріб».</li><li><b>Брак або пропуски.</b> «± шт», наприклад -2.</li><li><b>Кілька серій за день.</b> «Додати діапазон».</li><li><b>Ставка.</b> Фіксована сума за день. Вироби вносити не обовʼязково, ремонти окремо не оплачуються.</li><li><b>Новий місяць.</b> Застосунок попросить тарифи. Якщо не змінилися, натисніть «Залишити як були».</li><li><b>Копія.</b> Раз на тиждень зберігайте файл Excel у «Файли» або хмару. З нього відновлюється все.</li><li><b>Спробувати без ризику.</b> «Ще», «Демо»: вигадані дані, на яких можна натискати все. Ваші записи не зміняться.</li><li><b>Новий телефон.</b> Збережіть копію на старому, установіть застосунок на новому, «Завантажити з Excel».</li></ol>`);
 
   async function remind() { const v = await ask('Нагадувати про копію', 'Нагадування зʼявляється на екрані «Підсумок», коли є нові записи.', [['Щодня', 1], ['Раз на 7 днів', 7, 'main'], ['Раз на 30 днів', 30], ['Не нагадувати', 0], ['Скасувати', null]]); if (v !== null && await commit(s => { s.settings.remind = v; }, { quiet: true })) render(); }
   async function wipe() {
     if (!await ask('Стерти всі дані?', `Записів: ${Object.keys(S.days).length}. Зникнуть також тарифи, PIN і точки відновлення.`, [['Не стирати', 0, 'main'], ['Далі', 1, 'red']])) return;
     if (await ask('Точно стерти?', 'Повернути дані можна буде лише з файлу Excel.', [['Не стирати', 0, 'main'], ['Стерти назавжди', 1, 'red']])) { draft(null); await St.wipe(); location.reload(); }
   }
-  async function sample() {
-    const t = C.today(), ms = [C.addMonths(C.monthOf(t), -1), C.monthOf(t)];
-    await commit(s => {
-      ms.forEach(m => s.rates.push({ from: m + '-01', repair: 50, day: 1200, sat: 1.5, sun: 2, onPieces: true, onDay: true, onRepairs: true, kinds: [{ name: 'П', price: 50 }, { name: 'К', price: 10 }] }));
-      let n = 1; for (let i = 34; i >= 1; i--) { const d = C.addDays(t, -i); if (!ms.includes(C.monthOf(d)) || C.weekday(d) === 6) continue; const st = i % 7 === 3, k = i % 11 === 5, q = k ? 150 : 24 + i * 7 % 19; if (n + q > 400) n = 1; s.days[d] = { pay: st ? 's' : 'v', repairs: k || st ? 0 : i % 6, note: '', rows: [{ kind: k ? 'К' : 'П', series: String(200 + Math.floor((34 - i) / 6)), from: n, to: n + (st ? 9 : q) - 1, adj: null, price: null }] }; n += q; }
-      s.goals[ms[1]] = { sum: 45000, days: 22 };
-    });
-    ui.date = C.addDays(t, -7); ui.month = C.monthOf(ui.date); render();
+  /* ---------- Демо ----------
+     Вигадані дані живуть лише в памʼяті. Справжній стан відкладено в real і не змінюється. */
+  function fillSample(s) {
+    const t = C.today(), ms = [C.addMonths(C.monthOf(t), -1), C.monthOf(t)], first = ms[0] + '-01';
+    ms.forEach(m => s.rates.push({ from: m + '-01', repair: 50, day: 1200, sat: 1.5, sun: 2, onPieces: true, onDay: true, onRepairs: true, kinds: [{ name: 'П', price: 50 }, { name: 'К', price: 10 }] }));
+    let n = 1, ser = 200, i = 0;
+    for (let d = first; d < t; d = C.addDays(d, 1)) {
+      if (C.weekday(d) === 6) continue;
+      const st = i % 7 === 3, k = i % 11 === 5, q = st ? 9 : k ? 150 : 24 + i * 7 % 19, rows = [];
+      const add = c => { if (n + c - 1 > 400) { n = 1; ser++; } rows.push({ kind: k ? 'К' : 'П', series: String(ser), from: n, to: n + c - 1, adj: null, price: null }); n += c; };
+      if (i % 9 === 4) { add(q - 8); n = 1; ser++; add(8); } else add(q);
+      if (i % 10 === 6) rows[0].adj = -1;
+      s.days[d] = { pay: st ? 's' : 'v', repairs: k || st ? 0 : i % 6, note: i % 12 === 3 ? 'Чекали на деталі' : '', rows }; i++;
+    }
+    ms.forEach(m => { s.goals[m] = { sum: 45000, days: 24 }; });
+    ui = { ...ui, tab: 'home', period: 'month', gran: 'day', metric: 'money', end: t, sel: null, date: Number(t.slice(8)) < 8 ? C.addDays(ms[1] + '-01', -1) : t };
+    ui.month = C.monthOf(ui.date);
   }
+  const sample = async () => { await commit(fillSample); render(); };
+  function demoOn() {
+    if (real) return;
+    clearTimeout(tt); $('toast').innerHTML = '';
+    real = S; S = C.empty(); fillSample(S); demoBar(); render(); scrollTo(0, 0);
+  }
+  function demoOff() {
+    if (!real) return;
+    S = real; real = null; sheet = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; document.body.style.overflow = '';
+    ui = { ...ui, tab: 'home', period: 'month', date: C.today(), month: C.monthOf(C.today()), end: C.today(), sel: null };
+    demoBar(); render(); scrollTo(0, 0); toast('Демо закрито');
+  }
+  function demoBar() {
+    const b = $('demoBar'); if (b) b.remove();
+    if (real) document.body.insertAdjacentHTML('afterbegin', '<div class="demo live" id="demoBar"><span>Демо: дані вигадані й не зберігаються</span><button data-a="demoOff">Вийти</button></div>');
+  }
+  /* Дії, що стосуються справжніх даних або файлів, у демо недоступні */
+  const REAL = ['export', 'import', 'snaps', 'security', 'wipe', 'remind'];
+  async function demoStop() { if (await ask('У демо це вимкнено', 'Ця дія працює лише зі справжніми даними. Вийдіть із демо, щоб скористатися нею.', [['Залишитися в демо', 0, 'main'], ['Вийти з демо', 1]])) demoOff(); }
 
   /* ---------- Дії ---------- */
   const A = {
@@ -582,10 +610,10 @@
     period: e => { ui.period = e.dataset.v; render(); }, shift: e => { ui.date = move(ui.period, ui.date, Number(e.dataset.v)); render(); }, month: e => { ui.month = C.addMonths(ui.month, Number(e.dataset.v)); render(); },
     gran: e => { ui.gran = e.dataset.v; ui.sel = null; ui.end = C.today(); render(); }, metric: e => { ui.metric = e.dataset.v; render(); }, bar: e => { ui.sel = Number(e.dataset.v); drawChart(); },
     window: e => { const n = Number(e.dataset.v) * GR[ui.gran][1]; let d = ui.gran === 'day' ? C.addDays(ui.end, n) : ui.gran === 'week' ? C.addDays(ui.end, 7 * n) : C.addMonths(C.monthOf(ui.end), n) + '-01'; if (d > C.today()) d = C.today(); ui.end = d; ui.sel = null; render(); },
-    close: () => closeSheet(), rates: e => openRates(e.dataset.v), rateList, goal: e => openGoal(e.dataset.v), export: doExport, import: doImport, snaps: openSnaps, security, install, help, remind, wipe, sample, update: () => waiting && waiting.postMessage('update')
+    close: () => closeSheet(), rates: e => openRates(e.dataset.v), rateList, goal: e => openGoal(e.dataset.v), export: doExport, import: doImport, snaps: openSnaps, security, install, help, remind, wipe, sample, demoOn, demoOff, update: () => waiting && waiting.postMessage('update')
   };
   document.addEventListener('click', e => { if (e.target.type === 'date' && e.target.showPicker) try { e.target.showPicker(); } catch (x) { /* відкриє сам телефон */ } });
-  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || locked) return; const f = (sheet && sheet.acts && $('sheet').contains(b) && sheet.acts[b.dataset.a]) || A[b.dataset.a]; if (f) Promise.resolve(f(b)).catch(fail); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || locked) return; const f = (sheet && sheet.acts && $('sheet').contains(b) && sheet.acts[b.dataset.a]) || (real && REAL.includes(b.dataset.a) ? demoStop : A[b.dataset.a]); if (f) Promise.resolve(f(b)).catch(fail); });
   document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.f; if (k && sheet && sheet.input) sheet.input(k, e.target.value, e.target); });
   document.addEventListener('change', e => { const t = e.target; if (t.dataset.c === 'homeDate' && C.validDate(t.value)) { ui.date = t.value; render(); } else if (t.dataset.f && sheet && sheet.change) sheet.change(t.dataset.f, t.value); });
   document.addEventListener('keydown', e => {
